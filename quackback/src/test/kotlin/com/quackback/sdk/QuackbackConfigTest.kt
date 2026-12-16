@@ -8,7 +8,6 @@ import org.robolectric.RobolectricTestRunner
 class QuackbackConfigTest {
     @Test fun `defaults`() {
         val c = QuackbackConfig(instanceUrl = "https://x.com")
-        assertEquals(QuackbackTheme.SYSTEM, c.theme)
         assertEquals(QuackbackPosition.BOTTOM_RIGHT, c.placement)
         assertNull(c.locale)
     }
@@ -20,17 +19,14 @@ class QuackbackConfigTest {
     @Test fun `custom values preserved`() {
         val c = QuackbackConfig(
             instanceUrl = "https://fb.example.com",
-            theme = QuackbackTheme.DARK, placement = QuackbackPosition.BOTTOM_LEFT,
+            placement = QuackbackPosition.BOTTOM_LEFT,
             locale = "fr"
         )
-        assertEquals(QuackbackTheme.DARK, c.theme)
         assertEquals(QuackbackPosition.BOTTOM_LEFT, c.placement)
         assertEquals("fr", c.locale)
     }
-    @Test fun `theme raw values`() {
-        assertEquals("light", QuackbackTheme.LIGHT.value)
-        assertEquals("dark", QuackbackTheme.DARK.value)
-        assertEquals("user", QuackbackTheme.SYSTEM.value)
+    @Test fun `widget URL carries locale`() {
+        assertTrue(QuackbackConfig(instanceUrl = "https://x.com", locale = "fr").widgetURL.contains("locale=fr"))
     }
     @Test fun `widget URL contains path`() {
         val c = QuackbackConfig(instanceUrl = "https://custom.domain.com")
