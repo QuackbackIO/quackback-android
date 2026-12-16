@@ -13,7 +13,7 @@ import com.quackback.sdk.QuackbackPosition
 import com.quackback.sdk.R
 
 internal class LauncherButton(
-    private val activity: Activity, private val position: QuackbackPosition,
+    val activity: Activity, private val position: QuackbackPosition,
     color: String?, private val onClick: () -> Unit
 ) {
     private var button: FrameLayout? = null

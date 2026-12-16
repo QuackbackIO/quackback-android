@@ -26,6 +26,7 @@ internal object JSBridge {
         if (p.length() == 0) return "window.postMessage({type:'quackback:open'},'*');"
         return "window.postMessage({type:'quackback:open',data:$p},'*');"
     }
+    fun shownCommand(shown: Boolean) = "window.postMessage({type:'quackback:shown',data:$shown},'*');"
     fun logoutCommand() = "window.postMessage({type:'quackback:identify',data:null},'*');"
 
     /**
@@ -87,7 +88,7 @@ internal object JSBridge {
     private fun toValue(v: Any?): Any? = when (v) {
         null, JSONObject.NULL -> null
         is JSONObject -> toMap(v)
-        is JSONArray -> (0 until v.length()).mapNotNull { toValue(v.get(it)) }
+        is JSONArray -> (0 until v.length()).map { toValue(v.get(it)) }
         else -> v
     }
 

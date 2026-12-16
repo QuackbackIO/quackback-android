@@ -97,11 +97,19 @@ class JSBridgeTest {
             assertNull(name, JSBridge.parseEvent("""{"event":"$name","data":{"type":"quackback:$name"}}"""))
         }
     }
+    @Test fun `nulls inside arrays keep their place`() {
+        val p = JSBridge.parseEvent("""{"event":"event","data":{"type":"quackback:event","name":"vote","payload":{"list":[1,null,3]}}}""")!!
+        assertEquals(listOf(1, null, 3), p.data["list"])
+    }
+    @Test fun `shown command`() {
+        assertEquals("window.postMessage({type:'quackback:shown',data:true},'*');", JSBridge.shownCommand(true))
+    }
     @Test fun `parse invalid`() {
         assertNull(JSBridge.parseEvent("bad")); assertNull(JSBridge.parseEvent("")); assertNull(JSBridge.parseEvent("{}"))
     }
     @Test fun `bridge script contains native bridge setup`() {
         assertTrue(JSBridge.bridgeScript.contains("__quackbackNative"))
-        assertTrue(JSBridge.bridgeScript.contains("QuackbackBridge"))
+        assertTrue(JSBridge.bridgeScript.contains("QuackbackBridge.onEvent(m)"))
+        assertTrue(JSBridge.bridgeScript.contains("JSON.stringify({event:e,data:d})"))
     }
 }

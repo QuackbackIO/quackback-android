@@ -15,7 +15,5 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
-      - name: Unit tests and example app build
-        run: ./gradlew :quackback:testDebugUnitTest :app:assembleDebug
-      - name: Publish to local Maven (what JitPack runs)
-        run: ./gradlew :quackback:publishToMavenLocal
+      - name: Build, lint and unit tests (what JitPack runs)
+        run: ./gradlew build publishToMavenLocal

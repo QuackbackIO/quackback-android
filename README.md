@@ -56,7 +56,7 @@ Visitors who are not identified use the widget anonymously, and are asked for an
 ### 3. Show the floating launcher button
 
 ```kotlin
-// In your Activity
+// In your Activity (or once, after configure)
 Quackback.showLauncher()
 ```
 
@@ -76,13 +76,13 @@ Identification is verified: the widget only accepts a JWT signed by your backend
 
 | Claim | Required | Description |
 |---|---|---|
-| `sub` | yes | Your user ID |
+| `sub` (or `id`) | yes | Your user ID |
 | `email` | yes | The user's email |
-| `exp` | yes | Expiry, in seconds since the epoch |
+| `exp` | recommended | Expiry, in seconds since the epoch. Tokens without it are refused when the workspace requires token expiry. |
 | `name` | no | Display name |
 | `avatarURL` | no | Avatar image URL |
 
-Keep the widget secret on your server. Never ship it in your app. See the [Identify users guide](https://quackback.io/docs/widget/identify-users) for server examples.
+Mint a fresh token when you call `identify`: the widget starts loading in the background straight away and sends the token as soon as it is ready. Keep the widget secret on your server. Never ship it in your app. See the [Identify users guide](https://quackback.io/docs/widget/identify-users) for server examples.
 
 To learn whether identification worked, listen for `IDENTIFY`:
 
@@ -100,7 +100,7 @@ Quackback.configure(this, config, identity = Identity.SsoToken(tokenFromYourBack
 
 ## API
 
-Call these from the main thread. Calls made before the panel first opens are queued and sent, in order, once the widget has loaded.
+Every method can be called from any thread; the work runs on the main thread, in call order. Calls made before the widget has loaded are sent once it is ready. `open()` and `showLauncher()` called before an activity is showing (in `onCreate`, for example) take effect when it resumes, and the launcher follows the user from activity to activity until `hideLauncher()`.
 
 | Method | Description |
 |---|---|
@@ -108,7 +108,7 @@ Call these from the main thread. Calls made before the panel first opens are que
 | `identify(ssoToken)` | Identify the current user with a token signed by your backend. |
 | `identify()` | Start an anonymous session explicitly. |
 | `logout()` | Clear the current user identity. |
-| `metadata(patch)` | Attach session metadata (`Map<String, String?>`) to feedback. Updates the keys passed and keeps the others; `null` removes a key. |
+| `metadata(patch)` | Attach session metadata (`Map<String, String?>`) to feedback. Updates the keys passed and keeps the others; `null` removes a key. Call after `configure`. |
 | `open(view?, title?, board?)` | Open the feedback panel. |
 | `close()` | Close the feedback panel. |
 | `showLauncher()` | Install the floating launcher button on the current activity. |
@@ -144,7 +144,7 @@ Listeners run on the main thread.
 | `READY` | none | The widget has loaded. |
 | `IDENTIFY` | `success`, `user`, `anonymous`, `error` | Result of `identify` or `logout`. |
 | `VOTE` | `postId`, `voted`, `voteCount` | The user voted or removed a vote. |
-| `POST_CREATED` | `id`, `title`, `board`, `statusId` | The user posted new feedback. |
+| `POST_CREATED` | `id`, `title`, `board` (`id`, `name`, `slug`), `statusId` | The user posted new feedback. |
 | `COMMENT_CREATED` | `postId`, `commentId`, `parentId` | The user commented on a post. |
 | `EMAIL_SUBMITTED` | `email` | An anonymous user gave their email. |
 | `NAVIGATE` | `url` | The widget opened an external link. The SDK opens it in the browser. |

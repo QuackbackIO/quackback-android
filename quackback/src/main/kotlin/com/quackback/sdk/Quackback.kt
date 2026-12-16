@@ -1,72 +1,92 @@
 package com.quackback.sdk
 import android.app.Activity
 import android.app.Application
-import android.content.Intent
+import android.content.Context
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import androidx.fragment.app.FragmentActivity
 import com.quackback.sdk.internal.*
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
+/**
+ * The Quackback widget. Every method can be called from any thread: the work
+ * runs on the main thread, in call order. Listeners are called on the main thread.
+ */
 object Quackback {
     private var config: QuackbackConfig? = null
+    private var appContext: Context? = null
     private var wvManager: QuackbackWebViewManager? = null
     private var launcher: LauncherButton? = null
+    private var launcherWanted = false
     private var panel: PanelBottomSheet? = null
+    private var openWhenResumed = false
     private val emitter = EventEmitter()
-    private var isShowing = false
-    private var currentMetadata: Map<String, String> = emptyMap()
     private var currentActivity: Activity? = null
     private var serverTheme: ServerTheme? = null
+    private val main = Handler(Looper.getMainLooper())
 
-    private data class ServerTheme(val lightPrimary: String, val darkPrimary: String)
+    private data class ServerTheme(val lightPrimary: String, val darkPrimary: String, val themeMode: String)
 
     private val lifecycle = object : Application.ActivityLifecycleCallbacks {
-        override fun onActivityResumed(a: Activity) { currentActivity = a }
-        override fun onActivityPaused(a: Activity) { if (currentActivity == a) currentActivity = null }
-        override fun onActivityCreated(a: Activity, s: Bundle?) {}
-        override fun onActivityStarted(a: Activity) {}
+        override fun onActivityCreated(a: Activity, s: Bundle?) { currentActivity = a }
+        override fun onActivityStarted(a: Activity) { currentActivity = a }
+        override fun onActivityResumed(a: Activity) {
+            currentActivity = a
+            if (launcherWanted && launcher?.activity !== a) installLauncher(a)
+            if (openWhenResumed) { openWhenResumed = false; present(a) }
+        }
+        override fun onActivityPaused(a: Activity) {}
         override fun onActivityStopped(a: Activity) {}
         override fun onActivitySaveInstanceState(a: Activity, s: Bundle) {}
-        override fun onActivityDestroyed(a: Activity) {}
+        override fun onActivityDestroyed(a: Activity) {
+            if (launcher?.activity === a) { launcher?.remove(); launcher = null }
+            if (currentActivity === a) currentActivity = null
+        }
     }
 
     private val wvListener = object : WebViewEventListener {
         override fun onEvent(event: QuackbackEvent, data: Map<String, Any>) {
-            if (event == QuackbackEvent.CLOSE) close()
-            if (event == QuackbackEvent.NAVIGATE) openExternal(data["url"] as? String)
+            if (event == QuackbackEvent.CLOSE) dismiss()
+            if (event == QuackbackEvent.NAVIGATE) (data["url"] as? String)?.let { wvManager?.openExternal(Uri.parse(it)) }
             emitter.emit(event, data)
         }
     }
 
-    fun configure(context: android.content.Context, config: QuackbackConfig, identity: Identity? = null) {
-        this.config = config
-        (context.applicationContext as? Application)?.registerActivityLifecycleCallbacks(lifecycle)
-        fetchTheme(config.instanceUrl)
-        if (identity != null) applyIdentity(identity)
+    fun configure(context: Context, config: QuackbackConfig, identity: Identity? = null) {
+        val app = context.applicationContext
+        onMain {
+            this.config = config
+            appContext = app
+            (app as? Application)?.registerActivityLifecycleCallbacks(lifecycle)
+            if (context is Activity) currentActivity = context
+            fetchTheme(config.instanceUrl)
+            if (identity != null) applyIdentity(identity)
+        }
     }
 
     /** Start an anonymous session explicitly. */
-    fun identify() { enqueue(JSBridge.identifyAnonymousCommand()) }
+    fun identify() { sendIdentify(JSBridge.identifyAnonymousCommand()) }
 
     /**
      * Identify the current user with a JWT signed by your backend with the
-     * widget secret. Listen for [QuackbackEvent.IDENTIFY] to learn whether it succeeded.
+     * widget secret. Listen for [QuackbackEvent.IDENTIFY] to learn whether it
+     * succeeded. The widget loads in the background right away, so the token
+     * is used while it is fresh.
      */
-    fun identify(ssoToken: String) { enqueue(JSBridge.identifyCommand(ssoToken = ssoToken)) }
-    fun logout() { enqueue(JSBridge.logoutCommand()) }
+    fun identify(ssoToken: String) { sendIdentify(JSBridge.identifyCommand(ssoToken = ssoToken)) }
+    fun logout() { sendIdentify(JSBridge.logoutCommand()) }
 
     /**
      * Attach session metadata to feedback submitted through the widget.
      * Updates the keys passed and keeps the others; a `null` value removes a key.
+     * Call after [configure].
      */
-    fun metadata(patch: Map<String, String?>) {
-        currentMetadata = JSBridge.mergeMetadata(currentMetadata, patch)
-        enqueue(JSBridge.metadataCommand(currentMetadata))
-    }
+    fun metadata(patch: Map<String, String?>) { onMain { manager()?.updateMetadata(patch) } }
 
     private fun applyIdentity(identity: Identity) {
         when (identity) {
@@ -74,85 +94,128 @@ object Quackback {
         }
     }
 
+    private fun sendIdentify(command: String) {
+        onMain { manager()?.let { it.loadIfNeeded(); it.identify(command) } }
+    }
+
+    /**
+     * Open the panel. Called before an activity is showing (in `onCreate`, for
+     * example), it opens once the activity resumes.
+     */
     fun open(view: OpenView? = null, title: String? = null, board: String? = null) {
-        val cfg = config ?: return
-        val act = currentActivity ?: return
-        ensureWV(cfg); wvManager?.execute(JSBridge.openCommand(view, title, board)); present(act)
+        onMain {
+            val m = manager() ?: return@onMain
+            m.open(JSBridge.openCommand(view, title, board))
+            val act = currentActivity
+            if (act != null && canShowPanel(act)) present(act) else openWhenResumed = true
+        }
     }
 
-    fun close() { dismiss() }
+    fun close() { onMain { dismiss() } }
 
+    /** Show the floating launcher button, on this activity and the ones after it. */
     fun showLauncher() {
-        val cfg = config ?: return
-        val act = currentActivity ?: return
-        if (launcher != null) return
-        val color = resolveThemeColor()
-        launcher = LauncherButton(act, cfg.placement, color) { if (isShowing) close() else open() }.also { it.install() }
+        onMain {
+            if (config == null) return@onMain
+            launcherWanted = true
+            currentActivity?.let { if (launcher?.activity !== it) installLauncher(it) }
+        }
     }
 
-    fun hideLauncher() { launcher?.remove(); launcher = null }
+    fun hideLauncher() { onMain { launcherWanted = false; launcher?.remove(); launcher = null } }
     fun on(event: QuackbackEvent, handler: EventListener) = emitter.on(event, handler)
     fun off(token: EventToken) { emitter.off(token) }
 
     fun destroy() {
-        dismiss(); hideLauncher(); wvManager?.tearDown(); wvManager = null
-        emitter.removeAll(); config = null; currentMetadata = emptyMap(); serverTheme = null
-        (currentActivity?.applicationContext as? Application)?.unregisterActivityLifecycleCallbacks(lifecycle)
-        currentActivity = null
+        onMain {
+            dismiss(); launcherWanted = false; launcher?.remove(); launcher = null
+            wvManager?.tearDown(); wvManager = null
+            emitter.removeAll(); config = null; serverTheme = null; openWhenResumed = false
+            (appContext as? Application)?.unregisterActivityLifecycleCallbacks(lifecycle)
+            appContext = null; currentActivity = null
+        }
     }
 
-    private fun resolveThemeColor(): String? {
+    // Internal: used by the panel fragment, which the system can recreate.
+    internal fun webViewManager(): QuackbackWebViewManager? = wvManager
+    internal fun panelCreated(sheet: PanelBottomSheet) {
+        panel = sheet; launcher?.setOpen(true); wvManager?.setShown(true)
+    }
+    internal fun panelClosed(sheet: PanelBottomSheet) {
+        if (panel !== sheet) return
+        panel = null; launcher?.setOpen(false); wvManager?.setShown(false)
+    }
+
+    private fun onMain(work: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) work() else main.post(work)
+    }
+
+    private fun manager(): QuackbackWebViewManager? {
+        val cfg = config ?: return null
+        val app = appContext ?: return null
+        return wvManager ?: QuackbackWebViewManager(cfg, app).also { it.listener = wvListener; wvManager = it }
+    }
+
+    private fun canShowPanel(act: Activity): Boolean {
+        val fa = act as? FragmentActivity ?: return false
+        return !fa.isFinishing && !fa.supportFragmentManager.isStateSaved
+    }
+
+    private fun present(act: Activity) {
+        if (panel != null) return
+        val fa = act as? FragmentActivity ?: return
+        if (!canShowPanel(fa)) { openWhenResumed = true; return }
+        manager() ?: return
+        val sheet = PanelBottomSheet()
+        sheet.show(fa.supportFragmentManager, "quackback")
+        panel = sheet
+    }
+
+    private fun dismiss() {
+        val p = panel ?: return
+        if (p.isStateSaved) p.dismissAllowingStateLoss() else p.dismiss()
+        panelClosed(p)
+    }
+
+    private fun installLauncher(act: Activity) {
+        launcher?.remove()
+        launcher = LauncherButton(act, config?.placement ?: QuackbackPosition.BOTTOM_RIGHT, resolveThemeColor(act)) {
+            if (panel != null) close() else open()
+        }.also { it.install(); it.setOpen(panel != null) }
+    }
+
+    private fun resolveThemeColor(act: Activity? = currentActivity): String? {
         val theme = serverTheme ?: return null
-        val night = currentActivity?.resources?.configuration?.uiMode?.and(Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        val night = when (theme.themeMode) {
+            "light" -> false
+            "dark" -> true
+            else -> act?.resources?.configuration?.uiMode?.and(Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        }
         return if (night) theme.darkPrimary else theme.lightPrimary
     }
 
     private fun fetchTheme(instanceUrl: String) {
         Thread {
             try {
-                val url = URL("$instanceUrl/api/widget/config.json")
-                val conn = url.openConnection() as HttpURLConnection
+                val conn = URL("$instanceUrl/api/widget/config.json").openConnection() as HttpURLConnection
                 conn.connectTimeout = 5000
                 conn.readTimeout = 5000
-                conn.requestMethod = "GET"
                 if (conn.responseCode == 200) {
-                    val body = conn.inputStream.bufferedReader().readText()
-                    val json = JSONObject(body)
-                    val t = json.optJSONObject("theme")
+                    val t = JSONObject(conn.inputStream.bufferedReader().readText()).optJSONObject("theme")
                     if (t != null) {
-                        serverTheme = ServerTheme(
-                            lightPrimary = t.optString("lightPrimary", "#6366f1"),
-                            darkPrimary = t.optString("darkPrimary", t.optString("lightPrimary", "#6366f1")),
+                        val light = t.optString("lightPrimary", "#6366f1")
+                        val theme = ServerTheme(
+                            lightPrimary = light,
+                            darkPrimary = t.optString("darkPrimary", light),
+                            themeMode = t.optString("themeMode", "user"),
                         )
-                        // Update launcher if already showing
-                        currentActivity?.runOnUiThread {
-                            launcher?.updateColor(resolveThemeColor())
-                        }
+                        main.post { serverTheme = theme; launcher?.updateColor(resolveThemeColor()) }
                     }
                 }
                 conn.disconnect()
             } catch (_: Exception) {
-                // Network error — use defaults
+                // Network error: the launcher keeps its default color
             }
         }.start()
     }
-
-    private fun ensureWV(cfg: QuackbackConfig) { if (wvManager != null) return; wvManager = QuackbackWebViewManager(cfg).also { it.listener = wvListener } }
-    /** Send a command to the widget. Commands wait, in order, until the widget is ready. */
-    private fun enqueue(js: String) { val cfg = config ?: return; ensureWV(cfg); wvManager?.execute(js) }
-
-    private fun openExternal(url: String?) {
-        val uri = url?.let { Uri.parse(it) } ?: return
-        if (uri.scheme != "https" && uri.scheme != "http") return
-        val act = currentActivity ?: return
-        try { act.startActivity(Intent(Intent.ACTION_VIEW, uri)) } catch (_: Exception) {}
-    }
-
-    private fun present(act: Activity) {
-        if (isShowing) return; val m = wvManager ?: return; val fa = act as? FragmentActivity ?: return; m.loadIfNeeded(act)
-        val sheet = PanelBottomSheet(m).also { it.onDismissed = { isShowing = false; launcher?.setOpen(false); panel = null } }
-        sheet.show(fa.supportFragmentManager, "quackback"); isShowing = true; launcher?.setOpen(true); panel = sheet
-    }
-
-    private fun dismiss() { panel?.dismiss(); panel = null; isShowing = false; launcher?.setOpen(false) }
 }
