@@ -15,6 +15,7 @@ import com.quackback.sdk.Quackback
  */
 internal class PanelBottomSheet : DialogFragment() {
     private val wvManager: QuackbackWebViewManager? get() = Quackback.webViewManager()
+    private var webViewHolder: FrameLayout? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -41,6 +42,7 @@ internal class PanelBottomSheet : DialogFragment() {
         val layout = FrameLayout(requireContext()).apply {
             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
+        webViewHolder = layout
         wvManager?.webView?.let {
             (it.parent as? ViewGroup)?.removeView(it)
             layout.addView(it, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -85,8 +87,14 @@ internal class PanelBottomSheet : DialogFragment() {
     }
 
     override fun onDestroyView() {
-        wvManager?.webView?.let { (it.parent as? ViewGroup)?.removeView(it) }
-        wvManager?.attachTo(null)
+        // A newer panel may already hold the WebView (close then open): only
+        // let go of it while it is still in this panel.
+        val wv = wvManager?.webView
+        if (wv != null && wv.parent === webViewHolder) {
+            webViewHolder?.removeView(wv)
+            wvManager?.attachTo(null)
+        }
+        webViewHolder = null
         super.onDestroyView()
     }
 

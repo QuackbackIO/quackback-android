@@ -15,7 +15,8 @@ import java.net.URL
 
 /**
  * The Quackback widget. Every method can be called from any thread: the work
- * runs on the main thread, in call order. Listeners are called on the main thread.
+ * runs on the main thread, in the order the calls were made on each thread.
+ * Listeners are called on the main thread.
  */
 object Quackback {
     private var config: QuackbackConfig? = null
@@ -38,7 +39,7 @@ object Quackback {
         override fun onActivityResumed(a: Activity) {
             currentActivity = a
             if (launcherWanted && launcher?.activity !== a) installLauncher(a)
-            if (openWhenResumed) { openWhenResumed = false; present(a) }
+            if (openWhenResumed && a is FragmentActivity) { openWhenResumed = false; present(a) }
         }
         override fun onActivityPaused(a: Activity) {}
         override fun onActivityStopped(a: Activity) {}
@@ -55,6 +56,7 @@ object Quackback {
             if (event == QuackbackEvent.NAVIGATE) (data["url"] as? String)?.let { wvManager?.openExternal(Uri.parse(it)) }
             emitter.emit(event, data)
         }
+        override fun onWebViewLost() { dismiss() }
     }
 
     fun configure(context: Context, config: QuackbackConfig, identity: Identity? = null) {
@@ -107,11 +109,16 @@ object Quackback {
             val m = manager() ?: return@onMain
             m.open(JSBridge.openCommand(view, title, board))
             val act = currentActivity
-            if (act != null && canShowPanel(act)) present(act) else openWhenResumed = true
+            when {
+                act != null && canShowPanel(act) -> present(act)
+                // No activity yet (called in onCreate) or its state is saved: open on the next resume.
+                act == null || act is FragmentActivity -> openWhenResumed = true
+                // A plain Activity cannot host the panel.
+            }
         }
     }
 
-    fun close() { onMain { dismiss() } }
+    fun close() { onMain { openWhenResumed = false; dismiss() } }
 
     /** Show the floating launcher button, on this activity and the ones after it. */
     fun showLauncher() {
@@ -127,10 +134,12 @@ object Quackback {
     fun off(token: EventToken) { emitter.off(token) }
 
     fun destroy() {
+        // Listeners go at once, so `on` calls made after `destroy` are kept.
+        emitter.removeAll()
         onMain {
             dismiss(); launcherWanted = false; launcher?.remove(); launcher = null
             wvManager?.tearDown(); wvManager = null
-            emitter.removeAll(); config = null; serverTheme = null; openWhenResumed = false
+            config = null; serverTheme = null; openWhenResumed = false
             (appContext as? Application)?.unregisterActivityLifecycleCallbacks(lifecycle)
             appContext = null; currentActivity = null
         }
@@ -209,7 +218,10 @@ object Quackback {
                             darkPrimary = t.optString("darkPrimary", light),
                             themeMode = t.optString("themeMode", "user"),
                         )
-                        main.post { serverTheme = theme; launcher?.updateColor(resolveThemeColor()) }
+                        main.post {
+                            if (config?.instanceUrl != instanceUrl) return@post // destroyed or reconfigured meanwhile
+                            serverTheme = theme; launcher?.updateColor(resolveThemeColor())
+                        }
                     }
                 }
                 conn.disconnect()

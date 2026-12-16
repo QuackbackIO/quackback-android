@@ -78,7 +78,7 @@ Identification is verified: the widget only accepts a JWT signed by your backend
 |---|---|---|
 | `sub` (or `id`) | yes | Your user ID |
 | `email` | yes | The user's email |
-| `exp` | recommended | Expiry, in seconds since the epoch. Tokens without it are refused when the workspace requires token expiry. |
+| `exp` | yes | Expiry, in seconds since the epoch. Some older workspaces still accept tokens without it. |
 | `name` | no | Display name |
 | `avatarURL` | no | Avatar image URL |
 
@@ -100,7 +100,7 @@ Quackback.configure(this, config, identity = Identity.SsoToken(tokenFromYourBack
 
 ## API
 
-Every method can be called from any thread; the work runs on the main thread, in call order. Calls made before the widget has loaded are sent once it is ready. `open()` and `showLauncher()` called before an activity is showing (in `onCreate`, for example) take effect when it resumes, and the launcher follows the user from activity to activity until `hideLauncher()`.
+Every method can be called from any thread: the work runs on the main thread, in the order the calls were made on each thread. Call `configure` first; other calls made before it are ignored. Calls made before the widget has loaded are sent once it is ready, and if the widget cannot load (offline, for example) it tries again the next time the panel opens. `open()` and `showLauncher()` called before an activity is showing (in `onCreate`, for example) take effect when it resumes, and the launcher follows the user from activity to activity until `hideLauncher()`.
 
 | Method | Description |
 |---|---|
@@ -109,9 +109,9 @@ Every method can be called from any thread; the work runs on the main thread, in
 | `identify()` | Start an anonymous session explicitly. |
 | `logout()` | Clear the current user identity. |
 | `metadata(patch)` | Attach session metadata (`Map<String, String?>`) to feedback. Updates the keys passed and keeps the others; `null` removes a key. Call after `configure`. |
-| `open(view?, title?, board?)` | Open the feedback panel. |
+| `open(view?, title?, board?)` | Open the feedback panel. The activity must be a `FragmentActivity`. |
 | `close()` | Close the feedback panel. |
-| `showLauncher()` | Install the floating launcher button on the current activity. |
+| `showLauncher()` | Show the floating launcher button, on the current activity and the ones after it. |
 | `hideLauncher()` | Remove the floating launcher button. |
 | `on(event, handler)` | Subscribe to an event. Returns an `EventToken`. |
 | `off(token)` | Unsubscribe using the token returned by `on`. |
