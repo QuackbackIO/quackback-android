@@ -7,7 +7,7 @@ import android.webkit.*
 import com.quackback.sdk.QuackbackConfig
 import com.quackback.sdk.QuackbackEvent
 
-internal interface WebViewEventListener { fun onEvent(event: QuackbackEvent, data: Map<String, Any>); fun onReady() }
+internal interface WebViewEventListener { fun onEvent(event: QuackbackEvent, data: Map<String, Any>) }
 
 @SuppressLint("SetJavaScriptEnabled")
 internal class QuackbackWebViewManager(private val config: QuackbackConfig) {
@@ -34,20 +34,22 @@ internal class QuackbackWebViewManager(private val config: QuackbackConfig) {
         wv.loadUrl(config.widgetURL); webView = wv
     }
 
-    fun execute(js: String) { if (!isReady) { pending.add(js); return }; webView?.post { webView?.evaluateJavascript(js, null) } }
+    /** Run a command in the widget. Commands wait, in order, until the widget is ready. Main thread only. */
+    fun execute(js: String) { if (!isReady) { pending.add(js); return }; webView?.evaluateJavascript(js, null) }
     fun tearDown() { webView?.removeJavascriptInterface("QuackbackBridge"); webView?.stopLoading(); webView?.destroy(); webView = null; isReady = false; pending.clear() }
 
     private inner class Bridge {
         @JavascriptInterface fun onEvent(json: String) {
             val p = JSBridge.parseEvent(json) ?: return
             if (p.event == QuackbackEvent.READY) {
-                isReady = true
-                webView?.post { webView?.evaluateJavascript(JSBridge.initCommand(config), null) }
-                config.locale?.let { webView?.post { webView?.evaluateJavascript(JSBridge.localeCommand(it), null) } }
-                pending.forEach { cmd -> webView?.post { webView?.evaluateJavascript(cmd, null) } }
-                pending.clear(); listener?.onReady(); return
+                webView?.post {
+                    isReady = true
+                    config.locale?.let { webView?.evaluateJavascript(JSBridge.localeCommand(it), null) }
+                    pending.forEach { cmd -> webView?.evaluateJavascript(cmd, null) }
+                    pending.clear()
+                }
             }
-            listener?.onEvent(p.event, p.data)
+            webView?.post { listener?.onEvent(p.event, p.data) }
         }
     }
 }

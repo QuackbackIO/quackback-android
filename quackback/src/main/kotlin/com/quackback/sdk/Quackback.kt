@@ -1,6 +1,9 @@
 package com.quackback.sdk
 import android.app.Activity
 import android.app.Application
+import android.content.Intent
+import android.content.res.Configuration
+import android.net.Uri
 import android.os.Bundle
 import androidx.fragment.app.FragmentActivity
 import com.quackback.sdk.internal.*
@@ -15,7 +18,7 @@ object Quackback {
     private var panel: PanelBottomSheet? = null
     private val emitter = EventEmitter()
     private var isShowing = false
-    private var pendingIdentify: String? = null
+    private var currentMetadata: Map<String, String> = emptyMap()
     private var currentActivity: Activity? = null
     private var serverTheme: ServerTheme? = null
 
@@ -32,8 +35,11 @@ object Quackback {
     }
 
     private val wvListener = object : WebViewEventListener {
-        override fun onEvent(event: QuackbackEvent, data: Map<String, Any>) { if (event == QuackbackEvent.CLOSE) close(); emitter.emit(event, data) }
-        override fun onReady() { pendingIdentify?.let { wvManager?.execute(it); pendingIdentify = null } }
+        override fun onEvent(event: QuackbackEvent, data: Map<String, Any>) {
+            if (event == QuackbackEvent.CLOSE) close()
+            if (event == QuackbackEvent.NAVIGATE) openExternal(data["url"] as? String)
+            emitter.emit(event, data)
+        }
     }
 
     fun configure(context: android.content.Context, config: QuackbackConfig, identity: Identity? = null) {
@@ -43,20 +49,27 @@ object Quackback {
         if (identity != null) applyIdentity(identity)
     }
 
+    /** Start an anonymous session explicitly. */
     fun identify() { enqueue(JSBridge.identifyAnonymousCommand()) }
+
+    /**
+     * Identify the current user with a JWT signed by your backend with the
+     * widget secret. Listen for [QuackbackEvent.IDENTIFY] to learn whether it succeeded.
+     */
     fun identify(ssoToken: String) { enqueue(JSBridge.identifyCommand(ssoToken = ssoToken)) }
-    fun identify(userId: String, email: String, name: String? = null, avatarURL: String? = null) { enqueue(JSBridge.identifyCommand(userId, email, name, avatarURL)) }
     fun logout() { enqueue(JSBridge.logoutCommand()) }
 
     /**
      * Attach session metadata to feedback submitted through the widget.
-     * Pass `null` as a value to remove a previously-set key.
+     * Updates the keys passed and keeps the others; a `null` value removes a key.
      */
-    fun metadata(patch: Map<String, String?>) { enqueue(JSBridge.metadataCommand(patch)) }
+    fun metadata(patch: Map<String, String?>) {
+        currentMetadata = JSBridge.mergeMetadata(currentMetadata, patch)
+        enqueue(JSBridge.metadataCommand(currentMetadata))
+    }
 
     private fun applyIdentity(identity: Identity) {
         when (identity) {
-            is Identity.User -> identify(identity.id, identity.email, identity.name, identity.avatarURL)
             is Identity.SsoToken -> identify(identity.token)
         }
     }
@@ -83,19 +96,15 @@ object Quackback {
 
     fun destroy() {
         dismiss(); hideLauncher(); wvManager?.tearDown(); wvManager = null
-        emitter.removeAll(); config = null; pendingIdentify = null; serverTheme = null
+        emitter.removeAll(); config = null; currentMetadata = emptyMap(); serverTheme = null
         (currentActivity?.applicationContext as? Application)?.unregisterActivityLifecycleCallbacks(lifecycle)
         currentActivity = null
     }
 
     private fun resolveThemeColor(): String? {
         val theme = serverTheme ?: return null
-        val cfg = config ?: return theme.lightPrimary
-        return when (cfg.theme) {
-            QuackbackTheme.LIGHT -> theme.lightPrimary
-            QuackbackTheme.DARK -> theme.darkPrimary
-            QuackbackTheme.SYSTEM -> theme.lightPrimary // LauncherButton uses this as default
-        }
+        val night = currentActivity?.resources?.configuration?.uiMode?.and(Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        return if (night) theme.darkPrimary else theme.lightPrimary
     }
 
     private fun fetchTheme(instanceUrl: String) {
@@ -113,7 +122,7 @@ object Quackback {
                     if (t != null) {
                         serverTheme = ServerTheme(
                             lightPrimary = t.optString("lightPrimary", "#6366f1"),
-                            darkPrimary = t.optString("darkPrimary", "#6366f1"),
+                            darkPrimary = t.optString("darkPrimary", t.optString("lightPrimary", "#6366f1")),
                         )
                         // Update launcher if already showing
                         currentActivity?.runOnUiThread {
@@ -129,7 +138,15 @@ object Quackback {
     }
 
     private fun ensureWV(cfg: QuackbackConfig) { if (wvManager != null) return; wvManager = QuackbackWebViewManager(cfg).also { it.listener = wvListener } }
-    private fun enqueue(js: String) { if (wvManager?.webView != null) wvManager?.execute(js) else pendingIdentify = js }
+    /** Send a command to the widget. Commands wait, in order, until the widget is ready. */
+    private fun enqueue(js: String) { val cfg = config ?: return; ensureWV(cfg); wvManager?.execute(js) }
+
+    private fun openExternal(url: String?) {
+        val uri = url?.let { Uri.parse(it) } ?: return
+        if (uri.scheme != "https" && uri.scheme != "http") return
+        val act = currentActivity ?: return
+        try { act.startActivity(Intent(Intent.ACTION_VIEW, uri)) } catch (_: Exception) {}
+    }
 
     private fun present(act: Activity) {
         if (isShowing) return; val m = wvManager ?: return; val fa = act as? FragmentActivity ?: return; m.loadIfNeeded(act)

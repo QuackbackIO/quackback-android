@@ -7,116 +7,101 @@ import org.robolectric.RobolectricTestRunner
 
 @RunWith(RobolectricTestRunner::class)
 class JSBridgeTest {
-    @Test fun `init command`() {
-        val c = QuackbackConfig(instanceUrl = "https://x.com", theme = QuackbackTheme.DARK, locale = "fr")
-        val js = JSBridge.initCommand(c)
-        assertTrue(js.contains("window.postMessage"))
-        assertTrue(js.contains("quackback:init"))
-        assertTrue(js.contains("\"theme\":\"dark\""))
-        assertTrue(js.contains("\"locale\":\"fr\""))
-        assertFalse(js.contains("appId"))
-    }
+    // Commands
+
     @Test fun `identify SSO`() {
-        val js = JSBridge.identifyCommand(ssoToken = "t")
-        assertTrue(js.contains("window.postMessage")); assertTrue(js.contains("quackback:identify"))
-        assertTrue(js.contains("\"ssoToken\":\"t\""))
-    }
-    @Test fun `identify attrs`() {
-        val js = JSBridge.identifyCommand(userId = "u", email = "e", name = "n", avatarURL = null)
-        assertTrue(js.contains("window.postMessage")); assertTrue(js.contains("quackback:identify"))
-        assertTrue(js.contains("\"id\":\"u\"")); assertFalse(js.contains("avatarURL"))
+        assertEquals("""window.postMessage({type:'quackback:identify',data:{"ssoToken":"t"}},'*');""", JSBridge.identifyCommand(ssoToken = "t"))
     }
     @Test fun `identify anonymous`() {
-        val js = JSBridge.identifyAnonymousCommand()
-        assertTrue(js.contains("window.postMessage")); assertTrue(js.contains("quackback:identify"))
-        assertTrue(js.contains("\"anonymous\":true"))
+        assertEquals("""window.postMessage({type:'quackback:identify',data:{"anonymous":true}},'*');""", JSBridge.identifyAnonymousCommand())
     }
-    @Test fun `open with board`() {
-        val js = JSBridge.openCommand(board = "bugs")
-        assertTrue(js.contains("window.postMessage")); assertTrue(js.contains("quackback:open"))
-        assertTrue(js.contains("\"board\":\"bugs\""))
-    }
-    @Test fun `open with view`() {
-        val js = JSBridge.openCommand(view = OpenView.NEW_POST, title = "Bug:")
-        assertTrue(js.contains("\"view\":\"new-post\""))
-        assertTrue(js.contains("\"title\":\"Bug:\""))
+    @Test fun `logout`() { assertEquals("window.postMessage({type:'quackback:identify',data:null},'*');", JSBridge.logoutCommand()) }
+    @Test fun `locale is escaped`() {
+        assertEquals("""window.postMessage({type:'quackback:locale',data:"fr"},'*');""", JSBridge.localeCommand("fr"))
+        assertTrue(JSBridge.localeCommand("fr\"},'*');alert(1);//").contains("data:\"fr\\\"},"))
     }
     @Test fun `open empty`() {
         assertEquals("window.postMessage({type:'quackback:open'},'*');", JSBridge.openCommand())
     }
-    @Test fun `logout`() { assertEquals("window.postMessage({type:'quackback:identify',data:null},'*');", JSBridge.logoutCommand()) }
-    @Test fun `metadata command`() {
-        val js = JSBridge.metadataCommand(mapOf("page" to "/settings", "version" to "2.4.1"))
-        assertTrue(js.contains("quackback:metadata"))
-        assertTrue(js.contains("\"page\":\"\\/settings\"") || js.contains("\"page\":\"/settings\""))
-        assertTrue(js.contains("\"version\":\"2.4.1\""))
+    @Test fun `open new post`() {
+        val js = JSBridge.openCommand(view = OpenView.NEW_POST, title = "Crash", board = "bugs")
+        assertTrue(js.startsWith("window.postMessage({type:'quackback:open',data:{"))
+        assertTrue(js.contains("\"view\":\"new-post\""))
+        assertTrue(js.contains("\"title\":\"Crash\""))
+        assertTrue(js.contains("\"board\":\"bugs\""))
     }
-    @Test fun `metadata remove key`() {
-        val js = JSBridge.metadataCommand(mapOf("stale" to null))
-        assertTrue(js.contains("quackback:metadata"))
-        assertTrue(js.contains("\"stale\":null"))
+
+    // Metadata
+
+    @Test fun `metadata command carries full map`() {
+        val js = JSBridge.metadataCommand(mapOf("plan" to "pro"))
+        assertEquals("""window.postMessage({type:'quackback:metadata',data:{"plan":"pro"}},'*');""", js)
     }
+    @Test fun `merge keeps earlier keys`() {
+        val a = JSBridge.mergeMetadata(emptyMap(), mapOf("plan" to "pro"))
+        assertEquals(mapOf("plan" to "pro", "team" to "core"), JSBridge.mergeMetadata(a, mapOf("team" to "core")))
+    }
+    @Test fun `merge null removes key`() {
+        assertEquals(mapOf("team" to "core"), JSBridge.mergeMetadata(mapOf("plan" to "pro", "team" to "core"), mapOf("plan" to null)))
+    }
+
+    // Parsing (fixtures are what the widget dispatches today)
+
     @Test fun `parse vote`() {
-        val p = JSBridge.parseEvent("""{"event":"vote","data":{"type":"quackback:event","payload":{"postId":"p1"}}}""")!!
-        assertEquals(QuackbackEvent.VOTE, p.event); assertEquals("p1", p.data["postId"])
+        val p = JSBridge.parseEvent("""{"event":"event","data":{"type":"quackback:event","name":"vote","payload":{"postId":"p1","voted":true,"voteCount":333}}}""")!!
+        assertEquals(QuackbackEvent.VOTE, p.event)
+        assertEquals("p1", p.data["postId"]); assertEquals(true, p.data["voted"]); assertEquals(333, p.data["voteCount"])
     }
-    @Test fun `parse invalid`() { assertNull(JSBridge.parseEvent("bad")) }
-    @Test fun `init without locale`() {
-        val c = QuackbackConfig(instanceUrl = "https://x.com", theme = QuackbackTheme.LIGHT)
-        val js = JSBridge.initCommand(c)
-        assertTrue(js.contains("\"theme\":\"light\""))
-        assertFalse(js.contains("locale"))
+    @Test fun `parse post created with nested board`() {
+        val p = JSBridge.parseEvent("""{"event":"event","data":{"type":"quackback:event","name":"post:created","payload":{"id":"post_1","title":"Dark mode","board":{"slug":"ideas"},"statusId":null}}}""")!!
+        assertEquals(QuackbackEvent.POST_CREATED, p.event)
+        assertEquals("Dark mode", p.data["title"])
+        assertEquals("ideas", (p.data["board"] as Map<*, *>)["slug"])
+        assertFalse(p.data.containsKey("statusId"))
     }
-    @Test fun `init system theme`() {
-        val c = QuackbackConfig(instanceUrl = "https://x.com")
-        assertTrue(JSBridge.initCommand(c).contains("\"theme\":\"user\""))
+    @Test fun `parse comment created`() {
+        val p = JSBridge.parseEvent("""{"event":"event","data":{"type":"quackback:event","name":"comment:created","payload":{"postId":"p","commentId":"c","parentId":null}}}""")!!
+        assertEquals(QuackbackEvent.COMMENT_CREATED, p.event)
     }
-    @Test fun `identify attrs with avatarURL`() {
-        val js = JSBridge.identifyCommand(userId = "u", email = "e", name = "n", avatarURL = "https://img.com/a.png")
-        assertTrue(js.contains("\"avatarURL\""))
-        assertTrue(js.contains("img.com"))
+    @Test fun `parse email submitted`() {
+        val p = JSBridge.parseEvent("""{"event":"event","data":{"type":"quackback:event","name":"email-submitted","payload":{"email":"a@b.c"}}}""")!!
+        assertEquals(QuackbackEvent.EMAIL_SUBMITTED, p.event); assertEquals("a@b.c", p.data["email"])
     }
-    @Test fun `identify attrs without name`() {
-        val js = JSBridge.identifyCommand(userId = "u", email = "e", name = null, avatarURL = null)
-        assertTrue(js.contains("\"id\":\"u\""))
-        assertFalse(js.contains("\"name\""))
+    @Test fun `unknown widget event is dropped`() {
+        assertNull(JSBridge.parseEvent("""{"event":"event","data":{"type":"quackback:event","name":"something-new","payload":{}}}"""))
     }
-    @Test fun `parse close event`() {
-        val p = JSBridge.parseEvent("""{"event":"close","data":{"type":"quackback:close"}}""")!!
-        assertEquals(QuackbackEvent.CLOSE, p.event)
+    @Test fun `parse identify success`() {
+        val p = JSBridge.parseEvent("""{"event":"identify-result","data":{"type":"quackback:identify-result","success":true,"user":{"id":"u","email":"a@b.c"}}}""")!!
+        assertEquals(QuackbackEvent.IDENTIFY, p.event)
+        assertEquals(true, p.data["success"]); assertEquals(false, p.data["anonymous"])
+        assertEquals("a@b.c", (p.data["user"] as Map<*, *>)["email"])
     }
-    @Test fun `parse submit event`() {
-        val p = JSBridge.parseEvent("""{"event":"submit","data":{"type":"quackback:event","payload":{"postId":"p2"}}}""")!!
-        assertEquals(QuackbackEvent.SUBMIT, p.event)
-        assertEquals("p2", p.data["postId"])
+    @Test fun `parse identify failure`() {
+        val p = JSBridge.parseEvent("""{"event":"identify-result","data":{"type":"quackback:identify-result","success":false,"error":"TOKEN_INVALID"}}""")!!
+        assertEquals(false, p.data["success"]); assertEquals("TOKEN_INVALID", p.data["error"]); assertNull(p.data["user"])
     }
-    @Test fun `parse navigate event`() {
-        val p = JSBridge.parseEvent("""{"event":"navigate","data":{"type":"quackback:navigate","payload":{"path":"/bugs"}}}""")!!
-        assertEquals(QuackbackEvent.NAVIGATE, p.event)
-        assertEquals("/bugs", p.data["path"])
+    @Test fun `parse identify anonymous or logout`() {
+        val p = JSBridge.parseEvent("""{"event":"identify-result","data":{"type":"quackback:identify-result","success":true,"user":null}}""")!!
+        assertEquals(true, p.data["anonymous"])
     }
-    @Test fun `parse empty string`() { assertNull(JSBridge.parseEvent("")) }
-    @Test fun `parse empty object`() { assertNull(JSBridge.parseEvent("{}")) }
-    @Test fun `parse unknown event`() { assertNull(JSBridge.parseEvent("""{"event":"unknown","data":{}}""")) }
+    @Test fun `parse ready and close`() {
+        assertEquals(QuackbackEvent.READY, JSBridge.parseEvent("""{"event":"ready","data":{"type":"quackback:ready"}}""")!!.event)
+        assertEquals(QuackbackEvent.CLOSE, JSBridge.parseEvent("""{"event":"close","data":{"type":"quackback:close"}}""")!!.event)
+    }
+    @Test fun `parse navigate carries url`() {
+        val p = JSBridge.parseEvent("""{"event":"navigate","data":{"type":"quackback:navigate","url":"https://x.com/b/p"}}""")!!
+        assertEquals(QuackbackEvent.NAVIGATE, p.event); assertEquals("https://x.com/b/p", p.data["url"]); assertNull(p.data["type"])
+    }
+    @Test fun `ignores other widget messages`() {
+        for (name in listOf("unread", "expand", "auth-change", "vote", "submit")) {
+            assertNull(name, JSBridge.parseEvent("""{"event":"$name","data":{"type":"quackback:$name"}}"""))
+        }
+    }
+    @Test fun `parse invalid`() {
+        assertNull(JSBridge.parseEvent("bad")); assertNull(JSBridge.parseEvent("")); assertNull(JSBridge.parseEvent("{}"))
+    }
     @Test fun `bridge script contains native bridge setup`() {
         assertTrue(JSBridge.bridgeScript.contains("__quackbackNative"))
         assertTrue(JSBridge.bridgeScript.contains("QuackbackBridge"))
-    }
-    @Test fun `commands end with semicolon`() {
-        val c = QuackbackConfig(instanceUrl = "https://x.com")
-        assertTrue(JSBridge.initCommand(c).endsWith(";"))
-        assertTrue(JSBridge.identifyCommand(ssoToken = "t").endsWith(";"))
-        assertTrue(JSBridge.openCommand(board = "b").endsWith(";"))
-        assertTrue(JSBridge.openCommand().endsWith(";"))
-        assertTrue(JSBridge.logoutCommand().endsWith(";"))
-        assertTrue(JSBridge.metadataCommand(mapOf("k" to "v")).endsWith(";"))
-    }
-    @Test fun `commands start with postMessage`() {
-        val c = QuackbackConfig(instanceUrl = "https://x.com")
-        assertTrue(JSBridge.initCommand(c).startsWith("window.postMessage("))
-        assertTrue(JSBridge.identifyCommand(ssoToken = "t").startsWith("window.postMessage("))
-        assertTrue(JSBridge.openCommand().startsWith("window.postMessage("))
-        assertTrue(JSBridge.logoutCommand().startsWith("window.postMessage("))
-        assertTrue(JSBridge.metadataCommand(mapOf("k" to "v")).startsWith("window.postMessage("))
     }
 }

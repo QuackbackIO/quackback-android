@@ -13,22 +13,22 @@ class EventEmitterTest {
     @Test fun `removes by token`() {
         val e = EventEmitter()
         var n = 0
-        val tok = e.on(QuackbackEvent.SUBMIT) { n++ }
-        e.emit(QuackbackEvent.SUBMIT, emptyMap()); assertEquals(1, n)
+        val tok = e.on(QuackbackEvent.POST_CREATED) { n++ }
+        e.emit(QuackbackEvent.POST_CREATED, emptyMap()); assertEquals(1, n)
         e.off(tok)
-        e.emit(QuackbackEvent.SUBMIT, emptyMap()); assertEquals(1, n)
+        e.emit(QuackbackEvent.POST_CREATED, emptyMap()); assertEquals(1, n)
     }
     @Test fun `removeAll clears all`() {
         val e = EventEmitter()
         var n = 0
         e.on(QuackbackEvent.VOTE) { n++ }
-        e.on(QuackbackEvent.SUBMIT) { n++ }
+        e.on(QuackbackEvent.POST_CREATED) { n++ }
         e.emit(QuackbackEvent.VOTE, emptyMap())
-        e.emit(QuackbackEvent.SUBMIT, emptyMap())
+        e.emit(QuackbackEvent.POST_CREATED, emptyMap())
         assertEquals(2, n)
         e.removeAll()
         e.emit(QuackbackEvent.VOTE, emptyMap())
-        e.emit(QuackbackEvent.SUBMIT, emptyMap())
+        e.emit(QuackbackEvent.POST_CREATED, emptyMap())
         assertEquals(2, n)
     }
     @Test fun `multiple listeners same event`() {
@@ -60,16 +60,16 @@ class EventEmitterTest {
         e.emit(QuackbackEvent.VOTE, emptyMap())
         assertEquals(1, c1); assertEquals(0, c2)
     }
-    @Test fun `all event types have correct values`() {
-        assertEquals("ready", QuackbackEvent.READY.value)
-        assertEquals("vote", QuackbackEvent.VOTE.value)
-        assertEquals("submit", QuackbackEvent.SUBMIT.value)
-        assertEquals("close", QuackbackEvent.CLOSE.value)
-        assertEquals("navigate", QuackbackEvent.NAVIGATE.value)
+    @Test fun `event values match widget names`() {
+        assertEquals(
+            listOf("ready", "close", "navigate", "vote", "post:created", "comment:created", "email-submitted", "identify"),
+            QuackbackEvent.entries.map { it.value },
+        )
     }
     @Test fun `fromValue returns correct enum`() {
         assertEquals(QuackbackEvent.VOTE, QuackbackEvent.fromValue("vote"))
         assertEquals(QuackbackEvent.READY, QuackbackEvent.fromValue("ready"))
+        assertEquals(QuackbackEvent.POST_CREATED, QuackbackEvent.fromValue("post:created"))
         assertNull(QuackbackEvent.fromValue("nonexistent"))
     }
 }

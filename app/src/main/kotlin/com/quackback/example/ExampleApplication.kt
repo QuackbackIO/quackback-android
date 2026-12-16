@@ -1,13 +1,16 @@
 package com.quackback.example
 import android.app.Application
+import android.util.Log
 import com.quackback.sdk.*
 
 class ExampleApplication : Application() {
     override fun onCreate() {
         super.onCreate()
-        Quackback.configure(this, QuackbackConfig(instanceUrl = "http://localhost:3000"))
-        Quackback.identify(userId = "user_example", email = "demo@example.com", name = "Demo User")
-        Quackback.on(QuackbackEvent.VOTE) { println("[Quackback] vote: $it") }
-        Quackback.on(QuackbackEvent.SUBMIT) { println("[Quackback] submit: $it") }
+        Quackback.configure(this, QuackbackConfig(instanceUrl = "http://10.0.2.2:3000"))
+        // Visitors start anonymous. To identify a signed-in user, fetch a token
+        // signed by your backend and call Quackback.identify(ssoToken = token).
+        Quackback.on(QuackbackEvent.IDENTIFY) { Log.i("Quackback", "identify: $it") }
+        Quackback.on(QuackbackEvent.VOTE) { Log.i("Quackback", "vote: $it") }
+        Quackback.on(QuackbackEvent.POST_CREATED) { Log.i("Quackback", "post created: $it") }
     }
 }

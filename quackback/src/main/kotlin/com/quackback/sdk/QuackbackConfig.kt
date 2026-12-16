@@ -1,12 +1,14 @@
 package com.quackback.sdk
 import android.net.Uri
 
-enum class QuackbackTheme(val value: String) { LIGHT("light"), DARK("dark"), SYSTEM("user") }
 enum class QuackbackPosition { BOTTOM_RIGHT, BOTTOM_LEFT }
 
+/**
+ * SDK configuration. The widget's colors and light/dark mode come from the
+ * instance's widget settings.
+ */
 data class QuackbackConfig(
     val instanceUrl: String,
-    val theme: QuackbackTheme = QuackbackTheme.SYSTEM,
     val placement: QuackbackPosition = QuackbackPosition.BOTTOM_RIGHT,
     val locale: String? = null,
 ) {
