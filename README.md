@@ -25,7 +25,7 @@ Then add the dependency to your module's `build.gradle.kts`:
 
 ```kotlin
 dependencies {
-    implementation("com.github.QuackbackIO.quackback-android:quackback:0.1.0")
+    implementation("com.github.QuackbackIO:quackback-android:0.1.0")
 }
 ```
 
